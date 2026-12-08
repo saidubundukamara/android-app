@@ -28,7 +28,7 @@ class UssdRoutes : KoinComponent {
                 return@post
             }
 
-            val code = call.receive<PostUssdRequest>().code
+            val code = requireNotNull(call.receive<PostUssdRequest>().code) { "code is required" }
             try {
                 val response = withTimeout(TIMEOUT_MS) { callsService.sendUssd(code) }
                 call.respond(HttpStatusCode.OK, PostUssdResponse(code, response))
