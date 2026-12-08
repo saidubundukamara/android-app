@@ -108,6 +108,37 @@ curl -X POST \
 - `401 Unauthorized`: Invalid credentials
 - `500 Internal Server Error`: USSD execution failed
 
+#### Execute USSD Code and Get the Reply
+
+Requires Android 8.0 or above. Sends the code silently (no dialer screen) and returns the network's reply text. Write the code as-is; `#` needs no encoding in the JSON body.
+
+```http
+POST /ussd
+```
+
+```bash
+curl -X POST \
+  -u "username:password" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "*123#"}' \
+  http://device-ip:8084/api/v1/ussd
+```
+
+```json
+{ "code": "*123#", "response": "Your balance is ..." }
+```
+
+Only single-shot codes are supported: if the network answers with a menu that expects further input, Android reports a failure. The request uses the default SIM.
+
+**Responses:**
+
+- `200 OK`: Reply received, see `response`
+- `400 Bad Request`: Invalid USSD code format
+- `401 Unauthorized`: Invalid credentials
+- `501 Not Implemented`: Android version below 8.0
+- `502 Bad Gateway`: Network or device rejected the request; `failureCode` is `-1` (failed) or `-2` (service unavailable)
+- `504 Gateway Timeout`: No reply within 30 seconds; the code may still have been processed
+
 #### End Active Call
 
 ```http

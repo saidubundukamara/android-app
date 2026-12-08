@@ -7,9 +7,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import app.callgate.android.modules.calls.domain.CallDetails
 import app.callgate.android.modules.calls.domain.CallState
@@ -17,7 +20,10 @@ import app.callgate.android.modules.calls.events.CallEvent
 import app.callgate.android.modules.calls.webhooks.CallEventPayload
 import app.callgate.android.modules.webhooks.WebHooksService
 import app.callgate.android.modules.webhooks.domain.WebHookEvent
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.lang.reflect.Method
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 
 class CallsService(
@@ -35,6 +41,43 @@ class CallsService(
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    /**
+     * Sends a single-shot USSD code and returns the network's reply text.
+     * Codes that open an interactive menu are reported by Android as a failure.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    @SuppressLint("MissingPermission")
+    suspend fun sendUssd(code: String): String {
+        require(isUssdCode(code)) { "Invalid USSD code format" }
+        if (!hasCallPermissions()) {
+            throw RuntimeException("Permission not granted")
+        }
+
+        return suspendCancellableCoroutine { cont ->
+            telephonyManager.sendUssdRequest(
+                code,
+                object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        response: CharSequence
+                    ) {
+                        if (cont.isActive) cont.resume(response.toString())
+                    }
+
+                    override fun onReceiveUssdResponseFailed(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        failureCode: Int
+                    ) {
+                        if (cont.isActive) cont.resumeWithException(UssdException(failureCode))
+                    }
+                },
+                Handler(Looper.getMainLooper())
+            )
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -138,3 +181,15 @@ class CallsService(
 
     private fun String.toUri() = Uri.parse("tel:$this")
 }
+
+/** Android rejected or failed the USSD request; [failureCode] is a TelephonyManager.USSD_* constant. */
+class UssdException(val failureCode: Int) : RuntimeException(
+    when (failureCode) {
+        TelephonyManager.USSD_ERROR_SERVICE_UNAVAIL -> "USSD service unavailable"
+        else -> "USSD request failed"
+    }
+)
+
+private val ussdCodeRegex = Regex("^[*#][0-9*#]*#$")
+
+fun isUssdCode(code: String) = ussdCodeRegex.matches(code)
